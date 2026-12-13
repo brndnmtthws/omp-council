@@ -1,12 +1,12 @@
 # Verification — {{proposalId}} v{{version}}
 
 Every member has accepted {{proposalId}} v{{version}}. Before the council declares consensus, verify it independently. The other members' verdicts are hidden from you; decide on the merits alone, and NEVER read other members' transcripts (`history://`) or the council's files until you have recorded your verdict.
-{{#if delta}}
+{% if delta %}
 
 <new-since-your-last-turn>
 {{delta}}
 </new-since-your-last-turn>
-{{/if}}
+{% endif %}
 
 <proposal>
 {{proposal}}
@@ -23,7 +23,7 @@ Every member has accepted {{proposalId}} v{{version}}. Before the council declar
    - `confirm` only if you would defend this exact version independently and every objection awaiting confirmation is addressed.
    - `reject` if anything is wrong, missing, or unproven; state precisely what must change.
    - `rationale`: the substantive reasons — what you verified and how.
-   - `assessments`: one entry per objection awaiting confirmation{{#unless pendingCount}} (none are pending; omit it){{/unless}}.
+   - `assessments`: one entry per objection awaiting confirmation{% if not pendingCount %} (none are pending; omit it){% endif %}.
    - `risks`: residual risks the implementer should know.
 </procedure>
 

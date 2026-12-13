@@ -4,8 +4,8 @@
 
 **Outcome:** {{outcomeLabel}} — {{reason}}
 
-**Members:** {{#each members}}{{name}} ({{model}}){{#unless @last}}, {{/unless}}{{/each}}
-{{#if consensus}}
+**Members:** {% for member in members sep ", " %}{{member.name}} ({{member.model}}){% endfor %}
+{% if consensus %}
 
 ## Agreed solution — {{consensus.id}} v{{consensus.version}}: {{consensus.title}}
 
@@ -29,16 +29,16 @@
 
 ## Verification
 
-{{#each verifications}}
-- **{{name}}** confirmed: {{rationale}}{{#if risks}} — residual risks: {{risks}}{{/if}}
-{{/each}}
-{{#if objections}}
+{% for v in verifications %}
+- **{{v.name}}** confirmed: {{v.rationale}}{% if v.risks %} — residual risks: {{v.risks}}{% endif %}
+{% endfor %}
+{% if objections %}
 
 ## Objections and how they were resolved
 
 {{objections}}
-{{/if}}
-{{else}}
+{% endif %}
+{% else %}
 
 ## Proposals at interruption
 
@@ -47,14 +47,14 @@
 ## Unresolved disagreements
 
 {{unresolved}}
-{{/if}}
+{% endif %}
 
 ## Progress
 
 - Debate rounds: {{progress.rounds}} · duration {{progress.duration}} · {{progress.tokens}} tokens · {{progress.cost}}
-{{#each usage}}
-- {{name}}: {{tokens}} tokens · {{cost}}
-{{/each}}
-{{#if transcriptPath}}
+{% for u in usage %}
+- {{u.name}}: {{u.tokens}} tokens · {{u.cost}}
+{% endfor %}
+{% if transcriptPath %}
 - Full transcript: `{{transcriptPath}}`
-{{/if}}
+{% endif %}

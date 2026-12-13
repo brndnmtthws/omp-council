@@ -3,13 +3,13 @@
 <problem>
 {{problem}}
 </problem>
-{{#if context}}
+{% if context %}
 
 The problem was raised in this conversation (excerpt, most recent last):
 <conversation>
 {{context}}
 </conversation>
-{{/if}}
+{% endif %}
 
 Work alone: the other members analyze the same problem in parallel, and their work stays hidden until the debate starts. You NEVER read other members' transcripts (`history://`) or the council's files during this phase.
 

@@ -8,10 +8,10 @@
 {{state}}
 </council-state>
 
-{{#if transcriptPath}}The full debate history is in `{{transcriptPath}}`. {{/if}}Each member's complete investigation (tool calls and outputs) is readable at:
-{{#each members}}
-- {{name}}: `history://{{agentId}}`{{#if self}} (you){{/if}}
-{{/each}}
+{% if transcriptPath %}The full debate history is in `{{transcriptPath}}`. {% endif %}Each member's complete investigation (tool calls and outputs) is readable at:
+{% for member in members %}
+- {{member.name}}: `history://{{member.agentId}}`{% if member.self %} (you){% endif %}
+{% endfor %}
 
 <procedure>
 1. Weigh what is new. Verify claims you doubt by reading the code or rerunning the experiment.

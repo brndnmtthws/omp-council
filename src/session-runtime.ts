@@ -81,8 +81,6 @@ export function createSessionRuntimeFactory(options: CouncilSessionRuntimeOption
 					// A member must answer from its own model: a fallback or context promotion could switch to
 					// another one, even another member's, while the board still credits the chosen model.
 					settings: createSubagentSettings(options.settings, {
-						"async.enabled": false,
-						"bash.autoBackground.enabled": false,
 						"retry.modelFallback": false,
 						"contextPromotion.enabled": false,
 					}),

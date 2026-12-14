@@ -74,7 +74,9 @@ Members get read-only file, search, AST, and web tools (`read`, `grep`, `glob`, 
 
 omp has no stable plugin API covering what Council needs, so `omp-council` imports omp's internal modules directly, e.g. `@oh-my-pi/pi-coding-agent/config/model-resolver`, `.../registry/agent-registry`, `.../session/session-context`, `.../task/output-manager`, `.../internal-urls/local-protocol`. Any omp release may change them.
 
-Tested with omp 18.11.1; the `@oh-my-pi/pi-coding-agent` devDependency in `package.json` pins the tested version. A newer omp can break the plugin until it is updated; when that happens, open an issue that includes your `omp --version`.
+The current `main` branch is tested with **omp 19.6.0**. It uses omp’s newer widget API and Jinja-style prompt templates. Do not use this revision with omp 18.11.1: the extension can load, but council prompts won’t render correctly. If you’re staying on an older omp version, pin omp-council to a revision you’ve verified with that version.
+
+For development, `bun install --frozen-lockfile` installs the tested omp dependency from `bun.lock`.
 
 At runtime the omp binary serves its own bundled copies of these modules; the dev dependencies only provide types and test fixtures. The long-term plan is to merge Council into omp itself, which removes this coupling.
 

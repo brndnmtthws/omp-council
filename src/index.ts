@@ -28,7 +28,10 @@ import {
 	COUNCIL_BUDGET_KEYS,
 	type CouncilBudgetKey,
 	type CouncilConfig,
+	type CouncilMemberEffortSelection,
 	type CouncilSetup,
+	councilEffortOptions,
+	councilMemberEffortSelection,
 	councilPresets,
 	deleteCouncilPreset,
 	findActiveCouncilPreset,
@@ -41,7 +44,7 @@ import {
 import { COUNCIL_OUTCOME_LABELS, formatCouncilBudgets } from "./render";
 import { runCouncil } from "./service";
 import { councilMemberToolkit } from "./tools";
-import type { CouncilResult } from "./types";
+import type { CouncilParticipantSpec, CouncilResult } from "./types";
 
 const REPORT_MESSAGE_TYPE = "council-report";
 const WIDGET_KEY = "council";
@@ -53,6 +56,8 @@ const IDLE_POLL_MS = 50;
 
 const START = "▶ Start the council";
 const ADD = "+ Add a member…";
+const EDIT_EFFORT = "✎ Reasoning effort…";
+const REMOVE_MEMBER = "− Remove member…";
 const BUDGETS = "⚙ Budgets…";
 const PRESETS = "★ Presets…";
 const SAVE_PRESET = "+ Save this council as a preset…";
@@ -253,7 +258,7 @@ export default function council(pi: ExtensionAPI): void {
 			];
 			const choice = await ctx.ui.select(
 				ready
-					? `${heading} — ${members.length} members (select one to remove it)`
+					? `${heading} — ${members.length} members (select one to edit or remove it)`
 					: `${heading} — add at least two members (${members.length} so far)`,
 				options,
 				{ initialIndex: members.length },
@@ -272,11 +277,7 @@ export default function council(pi: ExtensionAPI): void {
 					await presetsMenu(ctx, config);
 				} else {
 					const index = memberLabels.indexOf(choice);
-					const member = members[index];
-					if (member && (await ctx.ui.confirm(`Remove ${names[index]!.name}?`, member.model))) {
-						members.splice(index, 1);
-						await saveConfig(config);
-					}
+					if (index >= 0) await manageMember(ctx, config, index, names[index]!.name);
 				}
 			} catch (error) {
 				ctx.ui.notify(`Could not save the council: ${errorText(error)}`, "error");
@@ -295,10 +296,81 @@ export default function council(pi: ExtensionAPI): void {
 			models.map(entry => ({ label: formatModelString(entry), description: entry.name })),
 		);
 		if (model === undefined) return;
-		const fallback = assignCouncilIdentities([{ modelId: model }])[0]!.name;
-		const name = await ctx.ui.input(`Name for ${model} (Enter keeps "${fallback}")`);
+		const entry = models.find(candidate => formatModelString(candidate) === model);
+		if (!entry) return;
+		const effortOptions = councilEffortOptions(entry, ctx.modelRegistry, pi.pi.settings);
+		let selector = model;
+		if (effortOptions.length > 0) {
+			const effort = await ctx.ui.select(
+				`Reasoning effort for ${model}`,
+				effortOptions.map(option => ({ label: option.label, description: option.description })),
+			);
+			if (effort === undefined) return;
+			const chosen = effortOptions.find(option => option.label === effort);
+			if (!chosen) return;
+			selector = chosen.selector;
+		}
+		const fallback = assignCouncilIdentities([{ modelId: selector }])[0]!.name;
+		const name = await ctx.ui.input(`Name for ${selector} (Enter keeps "${fallback}")`);
 		if (name === undefined) return;
-		config.members.push(name.trim() ? { name: name.trim(), model } : { model });
+		config.members.push(name.trim() ? { name: name.trim(), model: selector } : { model: selector });
+		await saveConfig(config);
+	}
+
+	/** Change a member's reasoning effort or remove it; no options skips straight to removal. */
+	async function manageMember(
+		ctx: ExtensionCommandContext,
+		config: CouncilConfig,
+		index: number,
+		displayName: string,
+	): Promise<void> {
+		const member = config.members[index];
+		if (!member) return;
+		let selection: CouncilMemberEffortSelection | undefined;
+		try {
+			const found = councilMemberEffortSelection(member.model, ctx.modelRegistry, pi.pi.settings);
+			if (found.options.length > 0) selection = found;
+		} catch {
+			// A selector that no longer resolves can still be removed.
+		}
+		if (selection) {
+			const choice = await ctx.ui.select(`${displayName} — ${member.model}`, [
+				{ label: EDIT_EFFORT, description: `Current: ${selection.currentLabel}` },
+				{ label: REMOVE_MEMBER, description: "Remove this member from the council" },
+			]);
+			if (choice === undefined) return;
+			if (choice === EDIT_EFFORT) {
+				await editMemberEffort(ctx, config, member, displayName, selection);
+				return;
+			}
+			if (choice !== REMOVE_MEMBER) return;
+		}
+		if (await ctx.ui.confirm(`Remove ${displayName}?`, member.model)) {
+			config.members.splice(index, 1);
+			await saveConfig(config);
+		}
+	}
+
+	/** Pick a reasoning effort for a member, saving its selector only when it changes. */
+	async function editMemberEffort(
+		ctx: ExtensionCommandContext,
+		config: CouncilConfig,
+		member: CouncilParticipantSpec,
+		displayName: string,
+		selection: CouncilMemberEffortSelection,
+	): Promise<void> {
+		const picked = await ctx.ui.select(
+			`Reasoning effort for ${displayName}`,
+			selection.options.map((option, index) => ({
+				label: option.label,
+				description: index === selection.currentIndex ? `${option.description} (current)` : option.description,
+			})),
+			{ initialIndex: selection.currentIndex >= 0 ? selection.currentIndex : 0 },
+		);
+		if (picked === undefined) return;
+		const index = selection.options.findIndex(option => option.label === picked);
+		if (index < 0 || index === selection.currentIndex) return;
+		member.model = selection.options[index]!.selector;
 		await saveConfig(config);
 	}
 

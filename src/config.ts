@@ -1,7 +1,15 @@
 /** Council configuration: the saved roster and budgets, named presets of them, and member model resolution. */
 import * as path from "node:path";
+import type { Api, Model } from "@oh-my-pi/pi-ai";
 import type { ModelRegistry, Settings } from "@oh-my-pi/pi-coding-agent";
 import { formatModelString, resolveCliModel } from "@oh-my-pi/pi-coding-agent/config/model-resolver";
+import {
+	formatModelSelectorValue,
+	MAX_THINKING_SUFFIX_OPTIONS,
+	splitThinkingSuffix,
+} from "@oh-my-pi/pi-coding-agent/config/model-selector";
+import type { ConfiguredThinkingLevel } from "@oh-my-pi/pi-coding-agent/utils/render-utils";
+import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import { getAgentDir, isEnoent, isRecord } from "@oh-my-pi/pi-utils";
 import type { CouncilBudgets, CouncilParticipantSpec, ResolvedCouncilMember } from "./types";
 
@@ -26,6 +34,104 @@ export type CouncilBudgetKey = (typeof COUNCIL_BUDGET_KEYS)[number];
 
 /** A member resolved to a model, before its agent id is allocated. */
 export type CouncilMemberPlan = Omit<ResolvedCouncilMember, "agentId">;
+
+const EFFORT_DETAILS: Record<ConfiguredThinkingLevel, { label: string; description: string }> = {
+	auto: { label: "auto", description: "Auto-detect per prompt" },
+	inherit: { label: "inherit", description: "Inherit session default" },
+	off: { label: "off", description: "No reasoning" },
+	minimal: { label: "min", description: "Very brief reasoning" },
+	low: { label: "low", description: "Light reasoning" },
+	medium: { label: "medium", description: "Moderate reasoning" },
+	high: { label: "high", description: "Deep reasoning" },
+	xhigh: { label: "xhigh", description: "Extended reasoning" },
+	max: { label: "max", description: "Maximum reasoning the model supports" },
+	persistent: { label: "persistent", description: "Sustained reasoning for long-running tasks" },
+};
+
+/** One choice in the `/council` effort picker and the selector it saves. */
+export interface CouncilEffortOption {
+	label: string;
+	description: string;
+	selector: string;
+}
+
+/** A saved member's effort choices and the option its selector currently names. */
+export interface CouncilMemberEffortSelection {
+	options: CouncilEffortOption[];
+	currentIndex: number;
+	currentLabel: string;
+}
+
+/**
+ * Effort choices for a model: its default (bare selector), then auto, off, and
+ * the model's supported efforts in order. A level whose suffix resolves to a
+ * literal model variant is omitted, because the selector grammar prefers the
+ * literal id. Empty when the model supports no selectable effort. `baseSelector`
+ * lets a role alias or other hand-edited base stay in every generated selector.
+ */
+export function councilEffortOptions(
+	model: Model<Api>,
+	modelRegistry: Pick<ModelRegistry, "getAll" | "getAvailable">,
+	settings: Settings,
+	baseSelector = formatModelString(model),
+): CouncilEffortOption[] {
+	const efforts = getSupportedEfforts(model);
+	if (efforts.length === 0) return [];
+	const modelString = formatModelString(model);
+	const options: CouncilEffortOption[] = [
+		{
+			label: "Model default",
+			description: "Use the model's own default reasoning effort",
+			selector: baseSelector,
+		},
+	];
+	const levels: ConfiguredThinkingLevel[] = ["auto", "off", ...efforts];
+	for (const level of levels) {
+		const selector = formatModelSelectorValue(baseSelector, level);
+		const resolved = resolveCliModel({ cliModel: selector, modelRegistry, settings });
+		if (
+			resolved.error ||
+			!resolved.model ||
+			formatModelString(resolved.model) !== modelString ||
+			resolved.thinkingLevel !== level
+		) {
+			continue;
+		}
+		const { label, description } = EFFORT_DETAILS[level];
+		options.push({ label, description, selector });
+	}
+	return options.length > 1 ? options : [];
+}
+
+/**
+ * Effort choices for a saved member selector, plus the option its current
+ * selector names. The suffix is explicit only when resolution confirms it, so
+ * literal model ids ending in `:high` stay literal and role aliases keep their
+ * own base. A hand-edited selector that names no option falls back to the
+ * resolved level's label.
+ *
+ * @throws Error when the selector does not resolve to a model.
+ */
+export function councilMemberEffortSelection(
+	selector: string,
+	modelRegistry: Pick<ModelRegistry, "getAll" | "getAvailable">,
+	settings: Settings,
+): CouncilMemberEffortSelection {
+	const trimmed = selector.trim();
+	const resolved = resolveCliModel({ cliModel: trimmed, modelRegistry, settings });
+	if (resolved.error || !resolved.model) {
+		throw new Error(`Council member (${trimmed}): ${resolved.error ?? "model not found"}`);
+	}
+	const split = splitThinkingSuffix(trimmed, -1, MAX_THINKING_SUFFIX_OPTIONS);
+	const explicitLevel = resolved.thinkingLevel !== undefined ? split.level : undefined;
+	const base = explicitLevel !== undefined ? split.base : trimmed;
+	const options = councilEffortOptions(resolved.model, modelRegistry, settings, base);
+	const currentSelector = formatModelSelectorValue(base, explicitLevel);
+	const currentIndex = options.findIndex(option => option.selector === currentSelector);
+	const resolvedLabel = resolved.thinkingLevel ? EFFORT_DETAILS[resolved.thinkingLevel]?.label : undefined;
+	const currentLabel = currentIndex >= 0 ? options[currentIndex]!.label : (resolvedLabel ?? "Model default");
+	return { options, currentIndex, currentLabel };
+}
 
 /** `<agent dir>/council.json`, shared by every project. */
 export function councilConfigPath(): string {

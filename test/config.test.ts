@@ -2,12 +2,17 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { Api, Model } from "@oh-my-pi/pi-ai";
+import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { ModelRegistry, Settings } from "@oh-my-pi/pi-coding-agent";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
+import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
 import {
 	applyCouncilPreset,
 	assignCouncilIdentities,
 	type CouncilConfig,
+	councilEffortOptions,
+	councilMemberEffortSelection,
 	deleteCouncilPreset,
 	findActiveCouncilPreset,
 	getCouncilPreset,
@@ -185,6 +190,127 @@ describe("council identities", () => {
 			{ name: "claude opus-2", id: "claude-opus-2" },
 			{ name: "!!!", id: "member" },
 		]);
+	});
+});
+
+describe("council effort options", () => {
+	const EFFORTS = [
+		ThinkingLevel.Minimal,
+		ThinkingLevel.Low,
+		ThinkingLevel.Medium,
+		ThinkingLevel.High,
+		ThinkingLevel.XHigh,
+	];
+
+	function testModel(id: string, efforts: readonly (typeof EFFORTS)[number][] = []): Model<Api> {
+		return buildModel({
+			id,
+			name: id,
+			api: "openai-completions",
+			provider: "nanogpt",
+			baseUrl: "https://example.invalid/v1",
+			reasoning: efforts.length > 0,
+			...(efforts.length > 0 ? { thinking: { mode: "effort" as const, efforts: [...efforts] } } : {}),
+			input: ["text"],
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: 1000,
+			maxTokens: 1000,
+		}) as Model<Api>;
+	}
+
+	function registryFor(models: Model<Api>[]): Pick<ModelRegistry, "getAll" | "getAvailable"> {
+		return { getAll: () => models, getAvailable: () => models };
+	}
+
+	test("offers model default, auto, off, then supported efforts in order", () => {
+		const settings = Settings.isolated();
+		const model = testModel("reasoner", [ThinkingLevel.Low, ThinkingLevel.Medium, ThinkingLevel.High]);
+		const options = councilEffortOptions(model, registryFor([model]), settings);
+		expect(options.map(option => [option.label, option.selector])).toEqual([
+			["Model default", "nanogpt/reasoner"],
+			["auto", "nanogpt/reasoner:auto"],
+			["off", "nanogpt/reasoner:off"],
+			["low", "nanogpt/reasoner:low"],
+			["medium", "nanogpt/reasoner:medium"],
+			["high", "nanogpt/reasoner:high"],
+		]);
+		expect(options.every(option => option.description.length > 0)).toBe(true);
+
+		const plain = testModel("plain");
+		expect(councilEffortOptions(plain, registryFor([plain]), settings)).toEqual([]);
+	});
+
+	test("omits a level when its suffix resolves to a literal model variant", () => {
+		const settings = Settings.isolated();
+		const base = testModel("coding-router", EFFORTS);
+		const variants = [ThinkingLevel.Low, ThinkingLevel.Medium, ThinkingLevel.High].map(level =>
+			testModel(`coding-router:${level}`, EFFORTS),
+		);
+		const options = councilEffortOptions(base, registryFor([base, ...variants]), settings);
+		expect(options.map(option => [option.label, option.selector])).toEqual([
+			["Model default", "nanogpt/coding-router"],
+			["auto", "nanogpt/coding-router:auto"],
+			["off", "nanogpt/coding-router:off"],
+			["min", "nanogpt/coding-router:minimal"],
+			["xhigh", "nanogpt/coding-router:xhigh"],
+		]);
+
+		const blocked = testModel("blocked", [ThinkingLevel.Low]);
+		const blockedVariants = ["auto", "off", ThinkingLevel.Low].map(level =>
+			testModel(`blocked:${level}`, [ThinkingLevel.Low]),
+		);
+		expect(councilEffortOptions(blocked, registryFor([blocked, ...blockedVariants]), settings)).toEqual([]);
+	});
+
+	test("marks the current effort for bare and suffixed member selectors", () => {
+		const settings = Settings.isolated();
+		const model = testModel("reasoner", [ThinkingLevel.Low, ThinkingLevel.Medium, ThinkingLevel.High]);
+		const registry = registryFor([model]);
+
+		const bare = councilMemberEffortSelection("nanogpt/reasoner", registry, settings);
+		expect(bare.options.map(option => option.selector)).toEqual([
+			"nanogpt/reasoner",
+			"nanogpt/reasoner:auto",
+			"nanogpt/reasoner:off",
+			"nanogpt/reasoner:low",
+			"nanogpt/reasoner:medium",
+			"nanogpt/reasoner:high",
+		]);
+		expect([bare.currentIndex, bare.currentLabel]).toEqual([0, "Model default"]);
+
+		const auto = councilMemberEffortSelection("nanogpt/reasoner:auto", registry, settings);
+		expect(auto.options.map(option => option.selector)).toEqual(bare.options.map(option => option.selector));
+		expect([auto.currentIndex, auto.currentLabel]).toEqual([1, "auto"]);
+	});
+
+	test("keeps a role alias base when resolving a member's effort", () => {
+		const settings = Settings.isolated();
+		settings.setModelRole("slow", "nanogpt/reasoner:medium");
+		const model = testModel("reasoner", [ThinkingLevel.Low, ThinkingLevel.Medium, ThinkingLevel.High]);
+		const registry = registryFor([model]);
+
+		const high = councilMemberEffortSelection("@slow:high", registry, settings);
+		expect(high.options.map(option => option.selector)).toEqual([
+			"@slow",
+			"@slow:auto",
+			"@slow:off",
+			"@slow:low",
+			"@slow:medium",
+			"@slow:high",
+		]);
+		expect([high.currentIndex, high.currentLabel]).toEqual([5, "high"]);
+
+		const alias = councilMemberEffortSelection("@slow", registry, settings);
+		expect(alias.options.map(option => option.selector)).toEqual(high.options.map(option => option.selector));
+		expect([alias.currentIndex, alias.currentLabel]).toEqual([0, "Model default"]);
+	});
+
+	test("throws when a member's selector does not resolve", () => {
+		const settings = Settings.isolated();
+		const model = testModel("reasoner", [ThinkingLevel.High]);
+		expect(() => councilMemberEffortSelection("nanogpt/missing", registryFor([model]), settings)).toThrow(
+			"nanogpt/missing",
+		);
 	});
 });
 
